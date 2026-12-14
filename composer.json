@@ -1,0 +1,9 @@
+{
+    "name": "moodle/local_coursedesignfree",
+    "type": "moodle-local",
+    "description": "Moodle local plugin to design and apply structured course templates with single-teacher and multi-teacher tab/tile layouts.",
+    "license": "GPL-3.0-or-later",
+    "require": {
+        "composer/installers": "*"
+    }
+}
