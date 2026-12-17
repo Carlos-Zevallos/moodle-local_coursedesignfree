@@ -24,17 +24,38 @@
 
 require_once(__DIR__ . '/../../config.php');
 
+use local_coursedesignfree\ai_course_builder;
 use local_coursedesignfree\form\apply_form;
 use local_coursedesignfree\template_manager;
 
 $courseid = required_param('id', PARAM_INT);
 $templateid = optional_param('templateid', 0, PARAM_INT);
+$yachaidone = optional_param('yachaidone', 0, PARAM_INT);
+$sectionsbuilt = optional_param('sections', 0, PARAM_INT);
+$activitiesbuilt = optional_param('activities', 0, PARAM_INT);
 
 $course = get_course($courseid);
 require_login($course);
 
 $context = context_course::instance($course->id);
 require_capability('local/coursedesignfree:apply', $context);
+
+template_manager::repair_course_integrity((int) $course->id);
+$course = get_course($course->id);
+
+$courseurl = new moodle_url('/course/view.php', ['id' => $course->id]);
+if ($yachaidone === 1) {
+    $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignfree', (object) [
+        'sections' => max(1, $sectionsbuilt),
+        'activities' => max(0, $activitiesbuilt),
+    ]);
+    redirect(
+        $courseurl,
+        $aimsg,
+        null,
+        \core\output\notification::NOTIFY_SUCCESS
+    );
+}
 
 $pageurl = new moodle_url('/local/coursedesignfree/apply.php', ['id' => $course->id]);
 if ($templateid > 0) {
@@ -58,6 +79,7 @@ if (!$selectedtemplate) {
 
 $teachers = template_manager::get_course_teachers($course);
 $hasmultipleteachers = count($teachers) > 1;
+$aiavailable = (!$hasmultipleteachers && ai_course_builder::is_ai_available($course));
 $availableformats = template_manager::get_available_formats();
 $existinglayout = template_manager::get_course_layout((int) $course->id);
 $defaultmultistructure = ($existinglayout && $existinglayout->displaymode === template_manager::STRUCTURE_TILES)
@@ -106,10 +128,10 @@ $customdata = [
     'defaultmultistructure' => $defaultmultistructure,
     'defaultsubstructure' => $defaultsubstructure,
     'defaultunitcount' => $defaultmultiunitcount,
+    'aiavailable' => $aiavailable,
 ];
 
 $mform = new apply_form(null, $customdata);
-$courseurl = new moodle_url('/course/view.php', ['id' => $course->id]);
 
 if ($mform->is_cancelled()) {
     redirect($courseurl);
@@ -120,6 +142,76 @@ if ($data = $mform->get_data()) {
     $syllabusintrohtml = $syllabusintro !== ''
         ? '<p>' . nl2br(s($syllabusintro)) . '</p>'
         : '';
+
+    if (!empty($data->createwithai)) {
+        $airesult = template_manager::apply_ai_course_from_syllabus($course, [
+            'structuretype' => $data->structuretype ?? template_manager::STRUCTURE_WEEKS,
+            'welcomeitemid' => $data->welcomecontent_editor['itemid'] ?? 0,
+            'instlogodraftitemid' => $data->logoinstitutional ?? 0,
+            'schoollogodraftitemid' => $data->logoschool ?? 0,
+            'syllabustitle' => $data->syllabustitle,
+            'syllabusintro' => $syllabusintrohtml,
+            'syllabusdraftitemid' => $data->syllabusfile ?? 0,
+            'existingaction' => $data->existingaction ?? 'update',
+        ]);
+
+        if (($airesult['engine'] ?? '') === 'yachai' && !empty($airesult['jobs'])) {
+            $yachaicfg = [
+                'courseId' => (int) $course->id,
+                'sesskey' => sesskey(),
+                'doneBaseUrl' => (new moodle_url('/local/coursedesignfree/apply.php', [
+                    'id' => $course->id,
+                    'yachaidone' => 1,
+                    'sections' => (int) $airesult['sections'],
+                ]))->out(false),
+                'fallbackUrl' => (new moodle_url('/local/coursedesignfree/ai_fallback.php'))->out(false),
+                'courseUrl' => $courseurl->out(false),
+                'initialActivities' => (int) ($airesult['activities'] ?? 0),
+                'jobs' => $airesult['jobs'],
+                'noticeText' => get_string('aiverificationnotice', 'local_coursedesignfree'),
+                'workingLabel' => get_string('yachaiworking', 'local_coursedesignfree'),
+                'doneLabel' => get_string('yachaidone', 'local_coursedesignfree'),
+                'fallbackLabel' => get_string('yachaifallback', 'local_coursedesignfree'),
+            ];
+            $PAGE->requires->js_call_amd('local_coursedesignfree/course_button', 'runYachaiCourseJobs', [$yachaicfg]);
+
+            echo $OUTPUT->header();
+            echo $OUTPUT->heading(get_string('yachaiprogressheading', 'local_coursedesignfree'));
+            echo html_writer::div(
+                get_string('aiverificationnotice', 'local_coursedesignfree'),
+                'alert alert-warning mb-3'
+            );
+            echo '<div id="local-cdf-yachai-progress" class="card p-4">'
+                . '<h4 id="local-cdf-yachai-status" class="mb-3">'
+                . s(get_string('aicreatingprogress', 'local_coursedesignfree'))
+                . '</h4>'
+                . '<div class="progress mb-3" style="height: 22px;">'
+                . '<div id="local-cdf-yachai-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-success" '
+                . 'role="progressbar" style="width: 0%;">0%</div>'
+                . '</div>'
+                . '<ul id="local-cdf-yachai-steps" class="list-group mb-3"></ul>'
+                . '<div>'
+                . html_writer::link($courseurl, get_string('backtocourse', 'local_coursedesignfree'), [
+                    'id' => 'local-cdf-yachai-done-btn',
+                    'class' => 'btn btn-primary d-none',
+                ])
+                . '</div>'
+                . '</div>';
+            echo $OUTPUT->footer();
+            exit;
+        }
+
+        $aimsg = get_string('aicoursecreatedsuccess', 'local_coursedesignfree', (object) [
+            'sections' => $airesult['sections'],
+            'activities' => $airesult['activities'],
+        ]);
+        redirect(
+            $courseurl,
+            $aimsg,
+            null,
+            \core\output\notification::NOTIFY_SUCCESS
+        );
+    }
 
     $result = template_manager::apply_to_course($course, [
         'structuretype' => $data->structuretype,
@@ -227,6 +319,13 @@ $mform->set_data($defaultdata);
 
 $switchurl = new moodle_url('/local/coursedesignfree/apply.php', ['id' => $course->id]);
 $PAGE->requires->js_call_amd('local_coursedesignfree/course_button', 'initTemplateSwitcher', [$switchurl->out(false)]);
+if ($aiavailable) {
+    $PAGE->requires->js_call_amd(
+        'local_coursedesignfree/course_button',
+        'initAiSyllabusButton',
+        [get_string('aicreatingprogress', 'local_coursedesignfree')]
+    );
+}
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading(get_string('applyheading', 'local_coursedesignfree'));

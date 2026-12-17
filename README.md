@@ -1,11 +1,12 @@
 # Course Design Free (`local_coursedesignfree`)
 
-A Moodle local plugin (`local_coursedesignfree`) that enables teachers, course creators, and administrators to build reusable course templates and apply them directly from any course via the **Use template** button.
+A **free, GPLv3-licensed** Moodle local plugin (`local_coursedesignfree`) that enables teachers, course creators, and administrators to build reusable course templates, apply them directly from any course via the **Use template** button, and optionally generate full syllabus-based course structures using integrated Moodle AI (Moodle Core AI or YachAI).
 
 ## Requirements
 
-- **Moodle**: 4.0 to 5.2 (`$plugin->requires = 2022041900`, `$plugin->supported = [400, 502]`)
-- **PHP**: 8.0 or higher with `dom` extension enabled
+- **Moodle**: 4.0 to 5.3 (`$plugin->requires = 2022041900`, `$plugin->supported = [400, 503]`)
+- **Database**: MySQL, MariaDB, or PostgreSQL (all queries use Moodle's `$DB` cross-database DML API)
+- **PHP**: 8.0 or higher with `dom` and `zip` extensions enabled
 - **Optional**: `format_onetopic` (OneTopic course format) if you prefer native OneTopic tabs for multi-teacher courses; otherwise the built-in tabbed and tiled layouts work out of the box with core `topics` format.
 
 ## Features
@@ -28,25 +29,30 @@ A Moodle local plugin (`local_coursedesignfree`) that enables teachers, course c
    - Only trailing sections that are completely empty (no modules and no summary text) are trimmed when reducing section count.
 
 4. **Editable Welcome Banner with Optional Drag-and-Drop Logo Slots**
-   - Placed first in **General (Section 0)**.
-   - When enabled by the site administrator, displays two side-by-side logo slots at the top (**Institutional logo** on the left, **School logo** on the right) and the editable welcome message underneath.
-   - Teachers can drag and drop logo images directly onto the boxes inside the course (or upload them in the template form); images scale proportionally (`object-fit: contain`) without distortion.
-   - Administrators can enable or disable logo slots during installation (via **New settings**) or globally under **Site administration → Plugins → Local plugins → Course Design Free** and **Site administration → Courses → Manage course templates**.
+   - Placed first in **General (Section 0)**, automatically populated with the Syllabus Sumilla extract (when using the default welcome text) and an auto-detected footer listing all enrolled course teachers (`Instructor:` / `Instructors:`).
+   - When enabled by the site administrator, displays two symmetric side-by-side free logo dropzones at the top (**Institutional logo** on the left, **School logo** on the right) and the welcome message underneath.
+   - Teachers can drag and drop their own logo images directly onto the boxes inside the course (or upload them in the template form); images scale proportionally (`object-fit: contain`) without clipping or distortion.
+   - Administrators can enable or disable logo slots globally under **Site administration → Plugins → Local plugins → Course Design Free** and **Site administration → Courses → Manage course templates**.
 
-5. **Mandatory Syllabus Resource**
+5. **Mandatory Syllabus Resource & Optional Moodle AI Course Builder**
    - Placed second in **General (Section 0)** across all formats.
-   - Requires uploading the official Syllabus file before applying the template.
+   - When the site has an active Moodle Core AI provider or YachAI (`local_yachai`) and the course has at most one active teacher, teachers can click **Create course with AI** to automatically populate section summaries, downloadable PowerPoint slides (`.pptx`), study guides (`mod_page`), forums (`mod_forum`), and assignments (`mod_assign`) from the uploaded Syllabus, displaying a teacher-only verification notice popup modal.
 
 ## Installation
 
 ### Option 1: Install from ZIP in Moodle
-1. Upload `local_coursedesignfree.zip` (or `local_coursedesignfree_marketplace.zip`) under **Site administration → Plugins → Install plugins**.
+1. Upload `local_coursedesignfree.zip` under **Site administration → Plugins → Install plugins**.
 2. Follow the database upgrade wizard and configure the optional welcome logos setting if desired.
 
 ### Option 2: Manual Installation
-1. Copy the `coursedesignmauri` directory to `<moodle_root>/local/coursedesignfree`.
+1. Copy the `coursedesignfree` directory to `<moodle_root>/local/coursedesignfree`.
 2. Visit **Site administration → Notifications** to complete installation.
 3. Purge caches if needed (**Site administration → Development → Purge all caches**).
+
+## Bug Reports & Support
+
+- Source repository: <https://github.com/Carlos-Zevallos/moodle-local_coursedesignfree>
+- Issue tracker: <https://github.com/Carlos-Zevallos/moodle-local_coursedesignfree/issues>
 
 ## Privacy API
 

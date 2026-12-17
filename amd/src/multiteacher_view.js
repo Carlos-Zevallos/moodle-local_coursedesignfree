@@ -200,7 +200,7 @@ define([], function() {
             const weekBarHost = document.createElement('div');
             weekBarHost.className = 'local-cdf-weekbar-host mt-3';
 
-            const storageKey = 'local_cdm_' + mode + '_' + courseId;
+            const storageKey = 'local_cdf_' + mode + '_' + courseId;
 
             function hideAllTeacherSections() {
                 for (let g = 0; g < groups.length; g++) {

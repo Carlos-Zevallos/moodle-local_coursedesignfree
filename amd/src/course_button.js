@@ -21,7 +21,7 @@
  * @copyright  2026 Carlos Zevallos
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
-define(['core/notification'], function(Notification) {
+define(['core/ajax', 'core/notification'], function(Ajax, Notification) {
     /**
      * Ensures both logo boxes sit side-by-side on top and the welcome text sits below them
      * when logos are enabled, or hides the logo row when disabled.
@@ -80,23 +80,125 @@ define(['core/notification'], function(Notification) {
 
             const boxes = row.querySelectorAll('.local-cdf-logo-box');
             for (let j = 0; j < boxes.length; j++) {
-                boxes[j].style.width = '160px';
+                boxes[j].style.boxSizing = 'border-box';
+                boxes[j].style.width = '240px';
+                boxes[j].style.maxWidth = '48%';
                 boxes[j].style.height = '120px';
                 boxes[j].style.display = 'flex';
                 boxes[j].style.alignItems = 'center';
                 boxes[j].style.justifyContent = 'center';
-                boxes[j].style.flex = '0 0 160px';
+                boxes[j].style.flex = '0 0 auto';
                 boxes[j].style.overflow = 'hidden';
                 boxes[j].style.backgroundColor = '#ffffff';
                 const img = boxes[j].querySelector('img');
                 if (img) {
-                    img.style.width = '100%';
-                    img.style.height = '100%';
+                    img.style.maxWidth = '100%';
+                    img.style.maxHeight = '100%';
+                    img.style.width = 'auto';
+                    img.style.height = 'auto';
                     img.style.objectFit = 'contain';
                     img.style.display = 'block';
+                    img.style.margin = 'auto';
                 }
             }
         }
+    }
+
+    /**
+     * Renders a centered teacher-only verification popup modal after AI course creation.
+     *
+     * @param {Number} courseId Course ID
+     * @param {Object} noticeCfg Verification modal payload
+     */
+    function showAiTeacherNoticeModal(courseId, noticeCfg) {
+        if (!noticeCfg || !noticeCfg.message || !noticeCfg.token) {
+            return;
+        }
+        if (document.getElementById('local-cdf-ainotice-modal')) {
+            return;
+        }
+        const storageKey = 'local_cdf_ainotice_' + String(courseId || 0) + '_' + String(noticeCfg.token);
+        try {
+            if (window.localStorage && window.localStorage.getItem(storageKey) === '1') {
+                return;
+            }
+        } catch (ignore) {
+            // Continue when localStorage is unavailable.
+        }
+
+        const overlay = document.createElement('div');
+        overlay.id = 'local-cdf-ainotice-modal';
+        overlay.className = 'local-cdf-modal-backdrop';
+        overlay.setAttribute('role', 'dialog');
+        overlay.setAttribute('aria-modal', 'true');
+        overlay.setAttribute('aria-labelledby', 'local-cdf-ainotice-title');
+
+        const dialog = document.createElement('div');
+        dialog.className = 'local-cdf-modal-dialog card shadow-lg';
+
+        const header = document.createElement('div');
+        header.className = 'local-cdf-modal-header d-flex justify-content-between align-items-center';
+        const title = document.createElement('h5');
+        title.id = 'local-cdf-ainotice-title';
+        title.className = 'mb-0 font-weight-bold fw-bold text-warning';
+        const icon = document.createElement('i');
+        icon.className = 'icon fa fa-exclamation-triangle mr-2 me-2';
+        icon.setAttribute('aria-hidden', 'true');
+        title.appendChild(icon);
+        title.appendChild(document.createTextNode(noticeCfg.title || 'Notice'));
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'local-cdf-modal-close';
+        closeBtn.setAttribute('aria-label', noticeCfg.ackLabel || 'OK');
+        closeBtn.textContent = '\u00d7';
+
+        header.appendChild(title);
+        header.appendChild(closeBtn);
+
+        const body = document.createElement('div');
+        body.className = 'local-cdf-modal-body';
+        const msg = document.createElement('p');
+        msg.className = 'mb-0 font-weight-bold fw-semibold';
+        msg.textContent = noticeCfg.message;
+        body.appendChild(msg);
+
+        const footer = document.createElement('div');
+        footer.className = 'local-cdf-modal-footer text-right text-end';
+        const ackBtn = document.createElement('button');
+        ackBtn.type = 'button';
+        ackBtn.className = 'btn btn-primary';
+        ackBtn.textContent = noticeCfg.ackLabel || 'Understood';
+        footer.appendChild(ackBtn);
+
+        dialog.appendChild(header);
+        dialog.appendChild(body);
+        dialog.appendChild(footer);
+        overlay.appendChild(dialog);
+
+        const dismiss = function() {
+            try {
+                if (window.localStorage) {
+                    window.localStorage.setItem(storageKey, '1');
+                }
+            } catch (ignore) {
+                // Ignore storage errors.
+            }
+            if (overlay.parentNode) {
+                overlay.parentNode.removeChild(overlay);
+            }
+        };
+
+        closeBtn.addEventListener('click', dismiss);
+        ackBtn.addEventListener('click', dismiss);
+        overlay.addEventListener('click', function(e) {
+            if (e.target === overlay) {
+                dismiss();
+            }
+        });
+
+        document.body.appendChild(overlay);
+        ackBtn.focus();
     }
 
     /**
@@ -178,10 +280,13 @@ define(['core/notification'], function(Notification) {
                         const img = document.createElement('img');
                         img.src = data.url;
                         img.className = 'local-cdf-logo-img';
-                        img.style.width = '100%';
-                        img.style.height = '100%';
+                        img.style.maxWidth = '100%';
+                        img.style.maxHeight = '100%';
+                        img.style.width = 'auto';
+                        img.style.height = 'auto';
                         img.style.objectFit = 'contain';
                         img.style.display = 'block';
+                        img.style.margin = 'auto';
                         box.appendChild(img);
                     }).catch(function() {
                         box.classList.remove('local-cdf-logo-uploading');
@@ -236,6 +341,9 @@ define(['core/notification'], function(Notification) {
             const logosEnabled = !(extraCfg && extraCfg.logosEnabled === false);
             normalizeWelcomeRowLayout(logosEnabled);
             initLogoBoxes(extraCfg);
+            if (extraCfg && extraCfg.aiNotice) {
+                showAiTeacherNoticeModal(extraCfg.courseId, extraCfg.aiNotice);
+            }
 
             if (!applyUrl || document.getElementById('local-coursedesignfree-btn')) {
                 return;
@@ -285,6 +393,16 @@ define(['core/notification'], function(Notification) {
         },
 
         /**
+         * Displays the AI verification popup modal for course teachers.
+         *
+         * @param {Number} courseId Course ID
+         * @param {Object} noticeCfg Verification modal payload
+         */
+        initAiNoticeModal: function(courseId, noticeCfg) {
+            showAiTeacherNoticeModal(courseId, noticeCfg);
+        },
+
+        /**
          * Reloads the apply page when the user picks a different saved template.
          *
          * @param {String} baseUrl Base URL without templateid
@@ -298,6 +416,224 @@ define(['core/notification'], function(Notification) {
                 const sep = baseUrl.indexOf('?') === -1 ? '?' : '&';
                 window.location.href = baseUrl + sep + 'templateid=' + encodeURIComponent(select.value);
             });
+        },
+
+        /**
+         * Shows the "Crear curso con IA" button once a syllabus file is uploaded.
+         *
+         * @param {String} progressLabel Optional text shown while AI is generating the course
+         */
+        initAiSyllabusButton: function(progressLabel) {
+            const btnRow = document.getElementById('fitem_id_createwithai');
+            const hintRow = document.getElementById('fitem_id_aicoursehint');
+            const syllabusRow = document.getElementById('fitem_id_syllabusfile');
+            if (!btnRow || !syllabusRow) {
+                return;
+            }
+
+            const hasUploadedSyllabus = function() {
+                const files = syllabusRow.querySelectorAll('.fp-file, .fp-filename-field');
+                if (files && files.length > 0) {
+                    return true;
+                }
+                const fm = syllabusRow.querySelector('.filemanager');
+                if (fm && !fm.classList.contains('fm-empty') && !fm.classList.contains('fm-updating')) {
+                    const content = fm.querySelector('.fp-content');
+                    return Boolean(content && content.querySelector('.fp-filename, a'));
+                }
+                return false;
+            };
+
+            const syncVisibility = function() {
+                const visible = hasUploadedSyllabus();
+                btnRow.style.display = visible ? '' : 'none';
+                if (hintRow) {
+                    hintRow.style.display = visible ? '' : 'none';
+                }
+            };
+
+            syncVisibility();
+
+            if (typeof window.MutationObserver !== 'undefined') {
+                const observer = new window.MutationObserver(function() {
+                    syncVisibility();
+                });
+                observer.observe(syllabusRow, {
+                    childList: true,
+                    subtree: true,
+                    attributes: true,
+                    attributeFilter: ['class']
+                });
+            }
+
+            syllabusRow.addEventListener('change', syncVisibility);
+
+            const submitBtn = document.getElementById('id_createwithai');
+            if (submitBtn && submitBtn.form && progressLabel) {
+                const parentForm = submitBtn.form;
+                let aiClicked = false;
+                submitBtn.addEventListener('click', function() {
+                    aiClicked = true;
+                });
+                const regularBtn = document.getElementById('id_submitbutton');
+                if (regularBtn) {
+                    regularBtn.addEventListener('click', function() {
+                        aiClicked = false;
+                    });
+                }
+                parentForm.addEventListener('submit', function() {
+                    if (!aiClicked) {
+                        return;
+                    }
+                    const hidden = document.createElement('input');
+                    hidden.type = 'hidden';
+                    hidden.name = 'createwithai';
+                    hidden.value = '1';
+                    parentForm.appendChild(hidden);
+                    submitBtn.value = progressLabel;
+                    submitBtn.disabled = true;
+                });
+            }
+        },
+
+        /**
+         * Orchestrates YachAI (local_yachai) course generation section-by-section with fallback.
+         *
+         * @param {Object} cfg Progress configuration and YachAI job list
+         */
+        runYachaiCourseJobs: async function(cfg) {
+            if (!cfg || !Array.isArray(cfg.jobs)) {
+                return;
+            }
+            const statusEl = document.getElementById('local-cdf-yachai-status');
+            const barEl = document.getElementById('local-cdf-yachai-bar');
+            const stepsEl = document.getElementById('local-cdf-yachai-steps');
+            const doneBtn = document.getElementById('local-cdf-yachai-done-btn');
+            const total = cfg.jobs.length;
+            let createdCount = Number(cfg.initialActivities || 0);
+
+            const waitMs = function(ms) {
+                return new Promise(function(resolve) {
+                    window.setTimeout(resolve, ms);
+                });
+            };
+
+            for (let i = 0; i < total; i++) {
+                const job = cfg.jobs[i];
+                let li = null;
+                if (stepsEl) {
+                    li = document.createElement('li');
+                    li.className = 'list-group-item d-flex justify-content-between align-items-center';
+                    li.textContent = job.sectionname;
+                    const badge = document.createElement('span');
+                    badge.className = 'badge badge-info bg-info text-white';
+                    badge.textContent = cfg.workingLabel || '...';
+                    li.appendChild(badge);
+                    stepsEl.appendChild(li);
+                }
+
+                let ok = false;
+                let errmsg = '';
+                try {
+                    const start = await Ajax.call([{
+                        methodname: 'local_yachai_start_activity_job',
+                        args: {
+                            courseid: cfg.courseId,
+                            sectionnum: job.sectionnum,
+                            prompt: job.prompt,
+                            beforemod: 0,
+                            generateimages: false
+                        }
+                    }])[0];
+
+                    if (!start || !start.ok || !start.job_id) {
+                        throw new Error((start && start.message) ? start.message : 'start failed');
+                    }
+
+                    let status = 'queued';
+                    for (let p = 0; p < 45 && status !== 'completed' && status !== 'failed'; p++) {
+                        await waitMs(p === 0 ? 800 : 1200);
+                        const poll = await Ajax.call([{
+                            methodname: 'local_yachai_get_activity_job',
+                            args: {
+                                courseid: cfg.courseId,
+                                jobid: start.job_id
+                            }
+                        }])[0];
+                        status = poll && poll.status ? poll.status : 'failed';
+                        if (status === 'failed') {
+                            throw new Error((poll && poll.error) ? poll.error : 'yachai failed');
+                        }
+                    }
+
+                    if (status !== 'completed') {
+                        throw new Error('timeout');
+                    }
+
+                    const committed = await Ajax.call([{
+                        methodname: 'local_yachai_commit_activity',
+                        args: {
+                            courseid: cfg.courseId,
+                            sectionnum: job.sectionnum,
+                            jobid: start.job_id,
+                            beforemod: 0
+                        }
+                    }])[0];
+
+                    if (!committed || !committed.ok) {
+                        throw new Error('commit failed');
+                    }
+                    ok = true;
+                } catch (err) {
+                    errmsg = (err && err.message) ? String(err.message) : '';
+                    if (createdCount === 0 && cfg.fallbackUrl && job.fallbackname) {
+                        const fd = new FormData();
+                        fd.append('courseid', String(cfg.courseId));
+                        fd.append('sectionnum', String(job.sectionnum));
+                        fd.append('name', job.fallbackname);
+                        fd.append('intro', job.fallbackintro || '');
+                        fd.append('content', job.fallbackcontent || '');
+                        fd.append('sesskey', cfg.sesskey);
+                        try {
+                            await window.fetch(cfg.fallbackUrl, {
+                                method: 'POST',
+                                body: fd,
+                                credentials: 'same-origin'
+                            });
+                        } catch (ignore) {
+                            // Keep going smoothly.
+                        }
+                    }
+                }
+
+                if (ok) {
+                    createdCount++;
+                }
+
+                if (li && li.lastChild) {
+                    li.lastChild.className = ok
+                        ? 'badge badge-success bg-success text-white'
+                        : 'badge badge-secondary bg-secondary text-white';
+                    li.lastChild.textContent = ok
+                        ? (cfg.doneLabel || 'OK')
+                        : (cfg.fallbackLabel || 'OK') + (errmsg ? ' (' + errmsg.slice(0, 60) + ')' : '');
+                }
+
+                const pct = Math.round(((i + 1) / Math.max(1, total)) * 100);
+                if (barEl) {
+                    barEl.style.width = pct + '%';
+                    barEl.textContent = pct + '%';
+                }
+            }
+
+            if (statusEl && cfg.noticeText) {
+                statusEl.textContent = cfg.noticeText;
+            }
+            if (doneBtn) {
+                doneBtn.classList.remove('d-none');
+            }
+            const sep = cfg.doneBaseUrl.indexOf('?') === -1 ? '?' : '&';
+            window.location.href = cfg.doneBaseUrl + sep + 'activities=' + encodeURIComponent(String(createdCount));
         }
     };
 });

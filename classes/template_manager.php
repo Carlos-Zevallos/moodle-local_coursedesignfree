@@ -153,7 +153,8 @@ class template_manager {
 
         if ($filename !== null && $filename !== '') {
             return '<img src="@@PLUGINFILE@@/' . rawurlencode($filename) . '" alt="' . $alt . '" '
-                . 'class="local-cdf-logo-img" style="width: 100%; height: 100%; object-fit: contain; display: block;">';
+                . 'class="local-cdf-logo-img" style="max-width: 100%; max-height: 100%; '
+                . 'width: auto; height: auto; object-fit: contain; display: block; margin: auto;">';
         }
 
         $label = $ischool
@@ -199,15 +200,15 @@ class template_manager {
         return '<div class="' . self::WELCOME_MARKER . ' alert alert-info p-4">'
             . '<div class="local-cdf-welcome-row d-flex justify-content-between align-items-center mb-3" style="gap: 1rem;">'
             . '<div class="local-cdf-logo-box local-cdf-logo-left" data-slot="institutional" '
-            . 'style="width: 160px; height: 120px; background: #ffffff; border: 2px dashed #6c9bd2; '
-            . 'border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; '
-            . 'overflow: hidden; flex-shrink: 0; text-align: center;">'
+            . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
+            . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+            . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
             . $instslot
             . '</div>'
             . '<div class="local-cdf-logo-box local-cdf-logo-right" data-slot="school" '
-            . 'style="width: 160px; height: 120px; background: #ffffff; border: 2px dashed #6c9bd2; '
-            . 'border-radius: 8px; padding: 8px; display: flex; align-items: center; justify-content: center; '
-            . 'overflow: hidden; flex-shrink: 0; text-align: center;">'
+            . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
+            . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+            . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
             . $schoolslot
             . '</div>'
             . '</div>'
@@ -288,6 +289,32 @@ class template_manager {
         }
 
         return array_values($teachers);
+    }
+
+    /**
+     * Returns true when the current user holds a teacher/editor role in the course
+     * (never true for students or guests) and should see the AI verification modal.
+     *
+     * @param stdClass $course Course record.
+     * @param context_course $context Course context.
+     * @return bool
+     */
+    public static function can_view_ai_verification_notice(stdClass $course, context_course $context): bool {
+        global $USER;
+
+        if (!isloggedin() || isguestuser() || empty($USER->id)) {
+            return false;
+        }
+        if (has_capability('local/coursedesignfree:apply', $context)
+            || has_capability('moodle/course:update', $context)) {
+            return true;
+        }
+        foreach (self::get_course_teachers($course) as $teacher) {
+            if ((int) $teacher->id === (int) $USER->id) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -441,6 +468,12 @@ class template_manager {
         require_once($CFG->dirroot . '/course/modlib.php');
         require_once($CFG->libdir . '/filelib.php');
         require_once($CFG->libdir . '/resourcelib.php');
+        if (class_exists('\core_php_time_limit')) {
+            \core_php_time_limit::raise(180);
+        }
+
+        self::repair_course_integrity((int) $course->id);
+        $course = get_course($course->id);
 
         $structuretype = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
         $allowedtypes = [self::STRUCTURE_WEEKS, self::STRUCTURE_UNITS, self::STRUCTURE_TABS, self::STRUCTURE_TILES];
@@ -452,18 +485,6 @@ class template_manager {
         if ($welcometitle === '') {
             $welcometitle = get_string('defaultwelcometitle', 'local_coursedesignfree');
         }
-        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
-        $instdraftid = (int) ($options['instlogodraftitemid'] ?? 0);
-        $schooldraftid = (int) ($options['schoollogodraftitemid'] ?? 0);
-        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
-            $welcometitle,
-            (string) ($options['welcomecontent'] ?? self::get_default_welcome_html()),
-            $welcomeitemid,
-            $instdraftid,
-            $schooldraftid
-        );
-        $welcomeformat = (int) ($options['welcomecontentformat'] ?? FORMAT_HTML);
-
         $syllabustitle = trim((string) (
             $options['syllabustitle'] ?? get_string('defaultsyllabustitle', 'local_coursedesignfree')
         ));
@@ -476,6 +497,25 @@ class template_manager {
             throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignfree');
         }
         $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
+
+        $rawwelcomecontent = (string) ($options['welcomecontent'] ?? self::get_default_welcome_html());
+        $resolvedwelcome = self::resolve_welcome_sumilla_and_teachers(
+            $course,
+            $rawwelcomecontent,
+            $syllabusdraftitemid,
+            $syllabustitle
+        );
+        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
+        $instdraftid = (int) ($options['instlogodraftitemid'] ?? 0);
+        $schooldraftid = (int) ($options['schoollogodraftitemid'] ?? 0);
+        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
+            $welcometitle,
+            $resolvedwelcome,
+            $welcomeitemid,
+            $instdraftid,
+            $schooldraftid
+        );
+        $welcomeformat = (int) ($options['welcomecontentformat'] ?? FORMAT_HTML);
 
         // Multi-teacher formats ("Pestaña" / "Mosaico").
         if ($structuretype === self::STRUCTURE_TABS || $structuretype === self::STRUCTURE_TILES) {
@@ -572,6 +612,244 @@ class template_manager {
             'syllabuscmid' => $syllabuscmid,
             'syllabusstatus' => $syllabusstatus,
             'syllabusuploaded' => $hasuserfile,
+        ];
+    }
+
+    /**
+     * Automatically designs the entire course (or prepares YachAI section jobs) from the syllabus.
+     * Restricted to courses with at most 1 active teacher.
+     *
+     * @param stdClass $course Course record.
+     * @param array $options Submission options (syllabusdraftitemid, logos, etc.).
+     * @return array Summary and optional YachAI jobs list.
+     */
+    public static function apply_ai_course_from_syllabus(stdClass $course, array $options): array {
+        global $CFG, $DB;
+
+        if (count(self::get_course_teachers($course)) > 1) {
+            throw new moodle_exception('erroraimultiteacherblocked', 'local_coursedesignfree');
+        }
+
+        $engine = ai_course_builder::get_active_ai_engine($course);
+        if ($engine === 'none') {
+            throw new moodle_exception('erroraiunavailable', 'local_coursedesignfree');
+        }
+
+        require_once($CFG->dirroot . '/course/lib.php');
+        require_once($CFG->dirroot . '/course/modlib.php');
+        require_once($CFG->libdir . '/filelib.php');
+        require_once($CFG->libdir . '/resourcelib.php');
+        if (class_exists('\core_php_time_limit')) {
+            \core_php_time_limit::raise(180);
+        }
+
+        $syllabusdraftitemid = (int) ($options['syllabusdraftitemid'] ?? 0);
+        if (!self::draft_has_files($syllabusdraftitemid)) {
+            throw new moodle_exception('errorsyllabusrequired', 'local_coursedesignfree');
+        }
+
+        self::repair_course_integrity((int) $course->id);
+        $course = get_course($course->id);
+
+        $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
+        $preferred = (string) ($options['structuretype'] ?? self::STRUCTURE_WEEKS);
+        $plan = ($engine === 'yachai')
+            ? ai_course_builder::parse_syllabus_to_yachai_plan($course, $extracted['text'], $preferred)
+            : ai_course_builder::generate_course_plan_from_syllabus($course, $extracted['text'], $preferred);
+
+        self::delete_course_layout($course->id);
+
+        $targetformat = $plan['format'];
+        $targetsections = count($plan['sections']);
+
+        if ($course->format !== $targetformat || (int) $course->newsitems !== 0) {
+            $courseupdate = clone $course;
+            $courseupdate->format = $targetformat;
+            $courseupdate->newsitems = 0;
+            update_course($courseupdate);
+            $course = get_course($course->id);
+        }
+
+        course_create_sections_if_missing($course, range(0, $targetsections));
+        $sections = $DB->get_records('course_sections', ['course' => $course->id], 'section ASC');
+        $sectionsbynum = [];
+        foreach ($sections as $sec) {
+            $sectionsbynum[(int) $sec->section] = $sec;
+        }
+
+        $existingaction = ($options['existingaction'] ?? 'update') === 'append' ? 'append' : 'update';
+        $modules = $DB->get_records_menu('modules', [], '', 'name, id');
+        $createdactivities = 0;
+        $jobs = [];
+        $existingai = [];
+        if ($existingaction === 'update') {
+            $premodinfo = get_fast_modinfo($course);
+            foreach ($premodinfo->sections as $snum => $cmids) {
+                foreach ($cmids as $ecmid) {
+                    if (!isset($premodinfo->cms[$ecmid]) || $premodinfo->cms[$ecmid]->deletioninprogress) {
+                        continue;
+                    }
+                    $ecm = $premodinfo->cms[$ecmid];
+                    $lname = core_text::strtolower(trim((string) $ecm->name));
+                    $role = null;
+                    if ($ecm->modname === 'resource'
+                        && (strpos($lname, 'presentación ppt:') === 0 || strpos($lname, 'slides (ppt):') === 0)) {
+                        $role = 'pptx';
+                    } else if ($ecm->modname === 'page'
+                        && (strpos($lname, 'guía de estudio:') === 0 || strpos($lname, 'study guide:') === 0)) {
+                        $role = 'page';
+                    } else if ($ecm->modname === 'forum'
+                        && (strpos($lname, 'foro ') === 0
+                            || strpos($lname, 'academic forum:') === 0
+                            || strpos($lname, 'case analysis forum:') === 0
+                            || strpos($lname, 'discussion forum:') === 0)) {
+                        $role = 'forum';
+                    } else if ($ecm->modname === 'assign'
+                        && (strpos($lname, 'tarea / evidencia:') === 0
+                            || strpos($lname, 'taller práctico:') === 0
+                            || strpos($lname, 'evaluación práctica:') === 0
+                            || strpos($lname, 'práctica aplicada:') === 0
+                            || strpos($lname, 'actividad práctica:') === 0
+                            || strpos($lname, 'practical evaluation:') === 0
+                            || strpos($lname, 'practical workshop:') === 0
+                            || strpos($lname, 'applied practice:') === 0
+                            || strpos($lname, 'assignment') === 0)) {
+                        $role = 'assign';
+                    }
+                    if ($role !== null && !isset($existingai[(int) $snum][$role])) {
+                        $existingai[(int) $snum][$role] = $ecm;
+                    }
+                }
+            }
+        }
+
+        foreach (array_values($plan['sections']) as $idx => $secplan) {
+            $secnum = $idx + 1;
+            if (!isset($sectionsbynum[$secnum])) {
+                continue;
+            }
+            course_update_section($course, $sectionsbynum[$secnum], [
+                'name' => $secplan['name'],
+                'summary' => $secplan['summary'],
+                'summaryformat' => FORMAT_HTML,
+            ]);
+
+            foreach ((array) ($secplan['activities'] ?? []) as $act) {
+                $role = $act['type'];
+                if ($existingaction === 'update' && isset($existingai[$secnum][$role])) {
+                    $existingcm = $existingai[$secnum][$role];
+                    if (self::update_existing_ai_activity($course, $existingcm, $act)) {
+                        continue;
+                    }
+                }
+                $cmid = ai_course_builder::create_section_activity($course, $secnum, $act, $modules);
+                if ($cmid) {
+                    $createdactivities++;
+                }
+            }
+
+            if ($engine === 'yachai' && !empty($secplan['enrich_with_yachai']) && count($jobs) < 4) {
+                $jobs[] = [
+                    'sectionnum' => $secnum,
+                    'sectionname' => $secplan['name'],
+                    'prompt' => $secplan['prompt'],
+                ];
+            }
+        }
+
+        self::delete_trailing_empty_sections($course, $sections, $targetsections);
+
+        $welcometitle = $plan['welcome_title'];
+        $welcomeitemid = (int) ($options['welcomeitemid'] ?? 0);
+        [$welcomehtml, $welcomeitemid] = self::prepare_welcome_intro_with_logos(
+            $welcometitle,
+            $plan['welcome_html'],
+            $welcomeitemid,
+            (int) ($options['instlogodraftitemid'] ?? 0),
+            (int) ($options['schoollogodraftitemid'] ?? 0)
+        );
+
+        $syllabustitle = trim((string) (
+            $options['syllabustitle'] ?? get_string('defaultsyllabustitle', 'local_coursedesignfree')
+        ));
+        if ($syllabustitle === '') {
+            $syllabustitle = get_string('defaultsyllabustitle', 'local_coursedesignfree');
+        }
+        $syllabusintro = (string) ($options['syllabusintro'] ?? get_string('defaultsyllabusintro', 'local_coursedesignfree'));
+
+        $existingwelcome = null;
+        $existingsyllabus = null;
+        $existingnotice = self::find_existing_ai_notice($course, 0);
+        if ($existingnotice) {
+            // Remove or hide legacy Section 0 notice label so the notice is shown only as a teacher popup.
+            if (class_exists('\core_courseformat\formatactions')) {
+                try {
+                    \core_courseformat\formatactions::cm($course->id)->delete((int) $existingnotice->id);
+                } catch (\Throwable $e) {
+                    set_coursemodule_visible((int) $existingnotice->id, 0);
+                }
+            } else {
+                set_coursemodule_visible((int) $existingnotice->id, 0);
+            }
+        }
+        if ($existingaction === 'update') {
+            [$existingwelcome, $existingsyllabus] = self::find_existing_section_items(
+                $course,
+                0,
+                $welcometitle,
+                $syllabustitle
+            );
+        }
+
+        [$welcomecmid, , $syllabuscmid] = self::upsert_section_starter_items(
+            $course,
+            0,
+            $existingwelcome,
+            $existingsyllabus,
+            $welcometitle,
+            $welcomehtml,
+            FORMAT_HTML,
+            $welcomeitemid,
+            $syllabustitle,
+            $syllabusintro,
+            $syllabusdraftitemid
+        );
+
+        if (!empty($plan['general_page'])) {
+            $gpage = $plan['general_page'];
+            $hasgeneralpage = false;
+            $modinfo = get_fast_modinfo($course);
+            foreach ($modinfo->sections[0] ?? [] as $gcmid) {
+                if (isset($modinfo->cms[$gcmid])
+                    && $modinfo->cms[$gcmid]->modname === 'page'
+                    && trim((string) $modinfo->cms[$gcmid]->name) === trim((string) $gpage['name'])) {
+                    $hasgeneralpage = true;
+                    break;
+                }
+            }
+            if (!$hasgeneralpage) {
+                $cmid = ai_course_builder::create_section_activity($course, 0, [
+                    'type' => 'page',
+                    'name' => $gpage['name'],
+                    'intro' => $gpage['intro'],
+                    'content' => $gpage['content'],
+                ], $modules);
+                if ($cmid) {
+                    $createdactivities++;
+                }
+            }
+        }
+
+        set_config('ainotice_pending_' . $course->id, (string) time(), 'local_coursedesignfree');
+        self::reorder_section_top_items($course->id, 0, $welcomecmid, $syllabuscmid, 0);
+        rebuild_course_cache($course->id, true);
+
+        return [
+            'engine' => $engine,
+            'format' => $targetformat,
+            'sections' => $targetsections,
+            'activities' => $createdactivities,
+            'jobs' => $jobs,
         ];
     }
 
@@ -928,6 +1206,33 @@ class template_manager {
         }
 
         return [$welcomecm, $syllabuscm];
+    }
+
+    /**
+     * Finds an existing AI verification notice label in the given section.
+     *
+     * @param stdClass $course Course record.
+     * @param int $sectionnum Section number.
+     * @return \cm_info|null
+     */
+    protected static function find_existing_ai_notice(stdClass $course, int $sectionnum = 0): ?\cm_info {
+        $modinfo = get_fast_modinfo($course);
+        $secitems = $modinfo->sections[$sectionnum] ?? [];
+
+        foreach ($secitems as $cmid) {
+            if (!isset($modinfo->cms[$cmid])) {
+                continue;
+            }
+            $cm = $modinfo->cms[$cmid];
+            if ($cm->deletioninprogress || $cm->modname !== 'label') {
+                continue;
+            }
+            if (strpos((string) $cm->content, ai_course_builder::AI_NOTICE_MARKER) !== false) {
+                return $cm;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -1450,7 +1755,11 @@ class template_manager {
                 $img->setAttribute('src', '@@PLUGINFILE@@/' . rawurlencode($filename));
                 $img->setAttribute('alt', $alt);
                 $img->setAttribute('class', 'local-cdf-logo-img');
-                $img->setAttribute('style', 'width: 100%; height: 100%; object-fit: contain; display: block;');
+                $img->setAttribute(
+                    'style',
+                    'max-width: 100%; max-height: 100%; width: auto; height: auto; '
+                    . 'object-fit: contain; display: block; margin: auto;'
+                );
                 $target->appendChild($img);
 
                 $root = $dom->getElementById('local-cdf-root');
@@ -1489,19 +1798,21 @@ class template_manager {
     }
 
     /**
-     * Reorders a section so that welcome announcement is 1st and syllabus is 2nd.
+     * Reorders a section so that optional AI notice, welcome announcement, and syllabus appear at the top.
      *
      * @param int $courseid Course ID.
      * @param int $sectionnum Section number.
      * @param int $welcomecmid Welcome label course module ID.
      * @param int $syllabuscmid Syllabus resource course module ID.
+     * @param int $ainoticecmid Optional AI verification notice label ID.
      * @return void
      */
     protected static function reorder_section_top_items(
         int $courseid,
         int $sectionnum,
         int $welcomecmid,
-        int $syllabuscmid
+        int $syllabuscmid,
+        int $ainoticecmid = 0
     ): void {
         global $DB;
 
@@ -1510,10 +1821,430 @@ class template_manager {
             return;
         }
 
+        $top = $ainoticecmid > 0
+            ? [$ainoticecmid, $welcomecmid, $syllabuscmid]
+            : [$welcomecmid, $syllabuscmid];
         $current = array_filter(array_map('intval', explode(',', (string) $section->sequence)));
-        $others = array_values(array_diff($current, [$welcomecmid, $syllabuscmid]));
-        $neworder = array_merge([$welcomecmid, $syllabuscmid], $others);
+        $others = array_values(array_diff($current, $top));
+        $neworder = array_merge($top, $others);
 
         $DB->set_field('course_sections', 'sequence', implode(',', $neworder), ['id' => $section->id]);
+    }
+
+    /**
+     * Repairs orphaned course module IDs in section sequences, missing module contexts,
+     * and stale core/coursemodinfo MUC cache entries before calling get_fast_modinfo().
+     *
+     * @param int $courseid Course ID.
+     * @param bool $forcecachepurge Always clear MUC coursemodinfo for this course.
+     * @return bool True if any sequence or cache repair was performed.
+     */
+    public static function repair_course_integrity(int $courseid, bool $forcecachepurge = false): bool {
+        global $CFG, $DB;
+
+        if ($courseid <= 0) {
+            return false;
+        }
+        require_once($CFG->libdir . '/modinfolib.php');
+
+        $course = $DB->get_record('course', ['id' => $courseid], 'id, cacherev');
+        if (!$course) {
+            return false;
+        }
+
+        $cmids = $DB->get_fieldset_select('course_modules', 'id', 'course = ?', [$courseid]);
+        $validmap = [];
+        foreach ($cmids as $cmid) {
+            $validmap[(int) $cmid] = true;
+        }
+
+        $sections = $DB->get_records('course_sections', ['course' => $courseid], 'section ASC', 'id, sequence');
+        $changed = false;
+        foreach ($sections as $sec) {
+            $rawseq = trim((string) $sec->sequence);
+            if ($rawseq === '') {
+                continue;
+            }
+            $ids = array_values(array_filter(array_map('intval', explode(',', $rawseq))));
+            $cleanids = [];
+            foreach ($ids as $id) {
+                if (isset($validmap[$id])) {
+                    $cleanids[] = $id;
+                }
+            }
+            $cleanseq = implode(',', $cleanids);
+            if ($cleanseq !== $rawseq) {
+                $DB->set_field('course_sections', 'sequence', $cleanseq, ['id' => $sec->id]);
+                $changed = true;
+            }
+        }
+
+        // Ensure every existing course_module in this course has its module context created.
+        foreach (array_keys($validmap) as $cmid) {
+            if (!context_module::instance($cmid, IGNORE_MISSING)) {
+                try {
+                    context_module::instance($cmid);
+                    $changed = true;
+                } catch (\Throwable $e) {
+                    $changed = true;
+                }
+            }
+        }
+
+        // Inspect MUC coursemodinfo cache for stale/orphaned entries (e.g. from rolled-back modules).
+        $cachestale = $forcecachepurge;
+        if (class_exists('\cache')) {
+            try {
+                $cache = \cache::make('core', 'coursemodinfo');
+                $cached = $cache->get_versioned($courseid, (int) $course->cacherev);
+                if (is_object($cached) && !empty($cached->modinfo) && is_array($cached->modinfo)) {
+                    foreach ($cached->modinfo as $mod) {
+                        $modcm = isset($mod->cm) ? (int) $mod->cm : 0;
+                        if ($modcm > 0 && !isset($validmap[$modcm])) {
+                            $cachestale = true;
+                            break;
+                        }
+                    }
+                }
+                if ($changed || $cachestale) {
+                    $cache->delete($courseid);
+                }
+            } catch (\Throwable $e) {
+                $cachestale = true;
+            }
+        }
+
+        if ($changed || $cachestale) {
+            rebuild_course_cache($courseid, true);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Repairs orphaned section sequences and stale modinfo caches across courses (for plugin upgrade).
+     *
+     * @param int $maxcourses Maximum course count threshold for full sequence scan.
+     * @return int Number of repaired courses.
+     */
+    public static function repair_all_courses_integrity(int $maxcourses = 200): int {
+        global $CFG, $DB;
+
+        require_once($CFG->libdir . '/modinfolib.php');
+        $repaired = 0;
+
+        if ($DB->count_records('course') <= $maxcourses) {
+            $courseids = $DB->get_fieldset_select('course', 'id', 'id > 0');
+            foreach ($courseids as $cid) {
+                if (self::repair_course_integrity((int) $cid, true)) {
+                    $repaired++;
+                }
+            }
+        } else {
+            if (class_exists('\cache')) {
+                try {
+                    \cache::make('core', 'coursemodinfo')->purge();
+                } catch (\Throwable $e) {
+                    // Best-effort cache clear.
+                }
+            }
+            rebuild_course_cache(0, true);
+        }
+
+        return $repaired;
+    }
+
+    /**
+     * Resolves the course welcome body using the syllabus Sumilla (when welcome is default/empty)
+     * and appends an automatic footer listing all enrolled course teachers ("Docente:" / "Docentes:").
+     *
+     * @param stdClass $course Course record.
+     * @param string $rawbody Submitted welcome editor HTML.
+     * @param int $syllabusdraftitemid Draft item ID containing the uploaded syllabus.
+     * @param string $syllabustitle Syllabus resource title fallback.
+     * @return string
+     */
+    protected static function resolve_welcome_sumilla_and_teachers(
+        stdClass $course,
+        string $rawbody,
+        int $syllabusdraftitemid,
+        string $syllabustitle = ''
+    ): string {
+        global $USER;
+
+        $body = self::extract_welcome_body_html($rawbody);
+        // Strip any prior teacher footer so we always regenerate the current enrolled teachers list.
+        $body = (string) preg_replace(
+            '/<div[^>]*class="[^"]*local-cdf-welcome-footer[^"]*"[^>]*>.*?<\/div>/is',
+            '',
+            $body
+        );
+        $plain = trim(strip_tags($body));
+        $isdefault = ($plain === '')
+            || (stripos($plain, 'Estimados estudiantes, les damos la más cordial bienvenida') !== false)
+            || (stripos($plain, 'Dear students, welcome to this course') !== false);
+
+        $syllabustext = '';
+        try {
+            if (self::draft_has_files($syllabusdraftitemid)) {
+                $extracted = ai_course_builder::extract_syllabus_text_from_draft($syllabusdraftitemid);
+                $syllabustext = (string) ($extracted['text'] ?? '');
+            } else {
+                [, $existingsyllabus] = self::find_existing_section_items($course, 0, '', $syllabustitle);
+                if ($existingsyllabus) {
+                    $modcontext = context_module::instance((int) $existingsyllabus->id);
+                    $fs = get_file_storage();
+                    $files = $fs->get_area_files($modcontext->id, 'mod_resource', 'content', 0, 'id', false);
+                    if (!empty($files)) {
+                        $extracted = ai_course_builder::extract_syllabus_text_from_stored_file(reset($files));
+                        $syllabustext = (string) ($extracted['text'] ?? '');
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            $syllabustext = '';
+        }
+
+        if ($isdefault && $syllabustext !== '') {
+            $sumillahtml = ai_course_builder::extract_sumilla_html_from_text($syllabustext);
+            if ($sumillahtml !== '') {
+                $body = $sumillahtml;
+            }
+        }
+
+        $names = [];
+        foreach (self::get_course_teachers($course) as $teacher) {
+            $tname = trim((string) ($teacher->fullname ?? ''));
+            if ($tname !== '') {
+                $names[] = $tname;
+            }
+        }
+        if (empty($names) && $syllabustext !== '') {
+            $pat = '/(?:Docente(?:\(s\))?|Profesor(?:a)?|Catedr[aá]tico(?:\(a\))?)\s*[:\-]\s*([^\r\n]+)/iu';
+            if (preg_match($pat, $syllabustext, $m)) {
+                $candidate = trim((string) preg_replace(
+                    '/\s+(?:Correo|Email|Condici[oó]n|Categor[ií]a|Dedicaci[oó]n|\d+\.\d+\.).*$/iu',
+                    '',
+                    $m[1]
+                ));
+                if (core_text::strlen($candidate) >= 3) {
+                    $names[] = core_text::substr($candidate, 0, 140);
+                }
+            }
+        }
+        if (empty($names) && !empty($USER->id) && isloggedin() && !isguestuser() && !is_siteadmin()) {
+            $names[] = fullname($USER);
+        }
+
+        return $body . ai_course_builder::build_welcome_teacher_footer_from_names($names);
+    }
+
+    /**
+     * Updates an existing AI-generated activity in-place (preserving user data and submissions).
+     *
+     * @param stdClass $course Course record.
+     * @param \cm_info $cm Existing course module.
+     * @param array $act Normalized activity spec.
+     * @return bool True if updated in place.
+     */
+    protected static function update_existing_ai_activity(stdClass $course, \cm_info $cm, array $act): bool {
+        global $DB;
+
+        $name = core_text::substr((string) ($act['name'] ?? ''), 0, 245);
+        $intro = (string) ($act['intro'] ?? '');
+        $now = time();
+
+        if ($cm->modname === 'page') {
+            $rec = $DB->get_record('page', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('page', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'content' => (string) ($act['content'] ?? $intro),
+                'contentformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'forum') {
+            $rec = $DB->get_record('forum', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('forum', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'assign') {
+            $rec = $DB->get_record('assign', ['id' => (int) $cm->instance], 'id');
+            if (!$rec) {
+                return false;
+            }
+            $DB->update_record('assign', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'timemodified' => $now,
+            ]);
+            $DB->set_field('grade_items', 'itemname', $name, [
+                'courseid' => $course->id,
+                'itemtype' => 'mod',
+                'itemmodule' => 'assign',
+                'iteminstance' => (int) $rec->id,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        if ($cm->modname === 'resource') {
+            $rec = $DB->get_record('resource', ['id' => (int) $cm->instance], 'id, revision');
+            if (!$rec) {
+                return false;
+            }
+            $tmppath = null;
+            if (!empty($act['slides'])) {
+                $tmppath = pptx_generator::create_pptx_temp_file(
+                    (string) ($act['coursename'] ?? $course->fullname),
+                    (string) ($act['sectiontitle'] ?? $name),
+                    (array) $act['slides']
+                );
+            }
+            if ($tmppath !== null && file_exists($tmppath)) {
+                try {
+                    $modcontext = context_module::instance((int) $cm->id);
+                    $fs = get_file_storage();
+                    $fs->delete_area_files($modcontext->id, 'mod_resource', 'content');
+                    $fs->create_file_from_pathname([
+                        'contextid' => $modcontext->id,
+                        'component' => 'mod_resource',
+                        'filearea' => 'content',
+                        'itemid' => 0,
+                        'filepath' => '/',
+                        'filename' => (string) ($act['filename'] ?? 'Presentacion.pptx'),
+                    ], $tmppath);
+                } finally {
+                    @unlink($tmppath);
+                }
+            }
+            $DB->update_record('resource', (object) [
+                'id' => $rec->id,
+                'name' => $name,
+                'intro' => $intro,
+                'introformat' => FORMAT_HTML,
+                'revision' => ((int) $rec->revision) + 1,
+                'timemodified' => $now,
+            ]);
+            course_modinfo::purge_course_module_cache($course->id, (int) $cm->id);
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Converts any legacy Section 0 AI notice labels from v1.6.7/v1.6.8 into teacher-only popup flags.
+     *
+     * @return void
+     */
+    public static function cleanup_legacy_notice_labels(): void {
+        global $CFG, $DB;
+
+        require_once($CFG->dirroot . '/course/lib.php');
+        try {
+            $like = $DB->sql_like('intro', ':marker');
+            $labels = $DB->get_records_select(
+                'label',
+                $like,
+                ['marker' => '%' . $DB->sql_like_escape(ai_course_builder::AI_NOTICE_MARKER) . '%'],
+                '',
+                'id, course'
+            );
+            foreach ($labels as $lbl) {
+                $cm = get_coursemodule_from_instance('label', (int) $lbl->id, (int) $lbl->course);
+                if ($cm) {
+                    if (class_exists('\core_courseformat\formatactions')) {
+                        try {
+                            \core_courseformat\formatactions::cm((int) $lbl->course)->delete((int) $cm->id);
+                        } catch (\Throwable $e) {
+                            set_coursemodule_visible((int) $cm->id, 0);
+                        }
+                    } else {
+                        set_coursemodule_visible((int) $cm->id, 0);
+                    }
+                    set_config('ainotice_pending_' . (int) $lbl->course, (string) time(), 'local_coursedesignfree');
+                }
+            }
+        } catch (\Throwable $e) {
+            // Ignore cleanly during upgrade edge cases.
+        }
+    }
+
+    /**
+     * Converts any legacy fixed institutional logo boxes (data-fixed-logo="institutional" or
+     * bundled pix/logo_institucional.png) into empty editable drag-and-drop logo slots.
+     *
+     * @return void
+     */
+    public static function convert_fixed_logos_to_editable(): void {
+        global $CFG, $DB;
+
+        require_once($CFG->libdir . '/modinfolib.php');
+        try {
+            $like1 = $DB->sql_like('intro', ':marker1');
+            $like2 = $DB->sql_like('intro', ':marker2');
+            $labels = $DB->get_records_select(
+                'label',
+                "{$like1} OR {$like2}",
+                [
+                    'marker1' => '%data-fixed-logo%',
+                    'marker2' => '%logo_institucional.png%',
+                ]
+            );
+            $emptyinst = self::build_logo_slot_html('institutional', null);
+            $replacementbox = '<div class="local-cdf-logo-box local-cdf-logo-left" data-slot="institutional" '
+                . 'style="box-sizing: border-box; width: 240px; max-width: 48%; height: 120px; background: #ffffff; '
+                . 'border: 2px dashed #6c9bd2; border-radius: 8px; padding: 8px; display: flex; align-items: center; '
+                . 'justify-content: center; overflow: hidden; flex: 0 0 auto; text-align: center;">'
+                . $emptyinst
+                . '</div>';
+
+            $touchedcourses = [];
+            foreach ($labels as $lbl) {
+                $updated = (string) preg_replace(
+                    '/<div[^>]*local-cdf-logo-left[^>]*>.*?<\/div>/is',
+                    $replacementbox,
+                    (string) $lbl->intro,
+                    1
+                );
+                if ($updated !== (string) $lbl->intro) {
+                    $DB->update_record('label', (object) [
+                        'id' => $lbl->id,
+                        'intro' => $updated,
+                        'timemodified' => time(),
+                    ]);
+                    $touchedcourses[(int) $lbl->course] = true;
+                }
+            }
+            foreach (array_keys($touchedcourses) as $cid) {
+                rebuild_course_cache($cid, true);
+            }
+        } catch (\Throwable $e) {
+            // Ignore cleanly during upgrade edge cases.
+        }
     }
 }

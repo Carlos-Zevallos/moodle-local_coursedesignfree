@@ -25,8 +25,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_coursedesignfree';
-$plugin->version = 2026121402;
+$plugin->version = 2026121711;
 $plugin->requires = 2022041900; // Moodle 4.0+.
-$plugin->supported = [400, 502];
+$plugin->supported = [400, 503];
 $plugin->maturity = MATURITY_STABLE;
-$plugin->release = '1.0.0';
+$plugin->release = '1.1.0';

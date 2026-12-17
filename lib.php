@@ -78,6 +78,18 @@ function local_coursedesignfree_extend_navigation_course(
         'logosEnabled' => $logosenabled,
         'canEditLogos' => $logosenabled,
     ];
+    $ainoticecfg = null;
+    if ($oncourseview && \local_coursedesignfree\template_manager::can_view_ai_verification_notice($course, $context)) {
+        $noticetoken = trim((string) get_config('local_coursedesignfree', 'ainotice_pending_' . $course->id));
+        if ($noticetoken !== '') {
+            $ainoticecfg = [
+                'token' => $noticetoken,
+                'title' => get_string('aiverificationnoticetitle', 'local_coursedesignfree'),
+                'message' => get_string('aiverificationnotice', 'local_coursedesignfree'),
+                'ackLabel' => get_string('aiverificationack', 'local_coursedesignfree'),
+            ];
+        }
+    }
 
     if (!has_capability('local/coursedesignfree:apply', $context)) {
         if ($oncourseview) {
@@ -86,6 +98,13 @@ function local_coursedesignfree_extend_navigation_course(
                 'initWelcomeLayout',
                 [$logosenabled]
             );
+            if ($ainoticecfg !== null) {
+                $PAGE->requires->js_call_amd(
+                    'local_coursedesignfree/course_button',
+                    'initAiNoticeModal',
+                    [(int) $course->id, $ainoticecfg]
+                );
+            }
         }
         return;
     }
@@ -111,6 +130,7 @@ function local_coursedesignfree_extend_navigation_course(
             'sesskey' => sesskey(),
             'dropHint' => get_string('logodrophint', 'local_coursedesignfree'),
             'invalidImage' => get_string('errorinvalidlogoimage', 'local_coursedesignfree'),
+            'aiNotice' => $ainoticecfg,
         ]);
 
         $PAGE->requires->js_call_amd(

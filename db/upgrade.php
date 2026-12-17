@@ -31,5 +31,17 @@ defined('MOODLE_INTERNAL') || die();
  * @return bool
  */
 function xmldb_local_coursedesignfree_upgrade(int $oldversion): bool {
+    if ($oldversion < 2026121705) {
+        \local_coursedesignfree\template_manager::repair_all_courses_integrity();
+        upgrade_plugin_savepoint(true, 2026121705, 'local', 'coursedesignfree');
+    }
+    if ($oldversion < 2026121706) {
+        \local_coursedesignfree\template_manager::cleanup_legacy_notice_labels();
+        upgrade_plugin_savepoint(true, 2026121706, 'local', 'coursedesignfree');
+    }
+    if ($oldversion < 2026121710) {
+        \local_coursedesignfree\template_manager::convert_fixed_logos_to_editable();
+        upgrade_plugin_savepoint(true, 2026121710, 'local', 'coursedesignfree');
+    }
     return true;
 }

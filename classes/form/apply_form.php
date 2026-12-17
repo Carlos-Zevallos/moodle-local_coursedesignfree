@@ -50,6 +50,7 @@ class apply_form extends moodleform {
         $hasexisting = !empty($this->_customdata['hasexisting']);
         $teachers = $this->_customdata['teachers'] ?? [];
         $hasmultipleteachers = !empty($this->_customdata['hasmultipleteachers']);
+        $aiavailable = (!$hasmultipleteachers && !empty($this->_customdata['aiavailable']));
         $availableformats = $this->_customdata['availableformats'] ?? ['onetopic' => false, 'tiles' => false];
         $coursecontext = context_course::instance($course->id);
 
@@ -318,6 +319,23 @@ class apply_form extends moodleform {
         );
         $mform->addRule('syllabusfile', get_string('errorsyllabusrequired', 'local_coursedesignfree'), 'required', null, 'client');
         $mform->addHelpButton('syllabusfile', 'syllabusfile', 'local_coursedesignfree');
+
+        if ($aiavailable) {
+            $mform->addElement(
+                'static',
+                'aicoursehint',
+                get_string('aicoursebuilderlabel', 'local_coursedesignfree'),
+                '<div class="alert alert-success mb-0">'
+                . get_string('aicoursebuilderdesc', 'local_coursedesignfree')
+                . '</div>'
+            );
+            $mform->addElement(
+                'submit',
+                'createwithai',
+                get_string('createcoursewithai', 'local_coursedesignfree'),
+                ['class' => 'btn btn-success local-cdf-ai-btn']
+            );
+        }
 
         if ($hasexisting) {
             $mform->addElement('header', 'existinghdr', get_string('existingheader', 'local_coursedesignfree'));
