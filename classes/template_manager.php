@@ -2124,19 +2124,27 @@ class template_manager {
                     (array) $act['slides']
                 );
             }
-            if ($tmppath !== null && file_exists($tmppath)) {
+            if ($tmppath !== null && file_exists($tmppath) && filesize($tmppath) > 0) {
                 try {
                     $modcontext = context_module::instance((int) $cm->id);
                     $fs = get_file_storage();
                     $fs->delete_area_files($modcontext->id, 'mod_resource', 'content');
+                    $filename = clean_filename((string) ($act['filename'] ?? 'Presentacion.pptx'));
+                    if ($filename === '') {
+                        $filename = 'Presentacion.pptx';
+                    }
                     $fs->create_file_from_pathname([
                         'contextid' => $modcontext->id,
                         'component' => 'mod_resource',
                         'filearea' => 'content',
                         'itemid' => 0,
                         'filepath' => '/',
-                        'filename' => (string) ($act['filename'] ?? 'Presentacion.pptx'),
+                        'filename' => $filename,
+                        'sortorder' => 1,
                     ], $tmppath);
+                    if (function_exists('file_set_sortorder')) {
+                        file_set_sortorder($modcontext->id, 'mod_resource', 'content', 0, '/', $filename, 1);
+                    }
                 } finally {
                     @unlink($tmppath);
                 }
@@ -2154,6 +2162,99 @@ class template_manager {
         }
 
         return false;
+    }
+
+    /**
+     * Repairs previously generated mod_resource .pptx files across all courses during upgrade.
+     *
+     * @return void
+     */
+    public static function repair_existing_pptx_resources(): void {
+        global $DB;
+
+        if (!class_exists('ZipArchive')) {
+            return;
+        }
+
+        $like = $DB->sql_like('filename', ':ext', false);
+        $sql = "SELECT id, contextid, filename, filepath, itemid
+                  FROM {files}
+                 WHERE component = :comp
+                   AND filearea = :area
+                   AND filesize > 0
+                   AND {$like}";
+        $records = $DB->get_records_sql($sql, [
+            'comp' => 'mod_resource',
+            'area' => 'content',
+            'ext' => '%.pptx',
+        ]);
+        if (empty($records)) {
+            return;
+        }
+
+        $fs = get_file_storage();
+        $repairedcourses = [];
+
+        foreach ($records as $frec) {
+            $stored = $fs->get_file_by_id((int) $frec->id);
+            if (!$stored || $stored->is_directory()) {
+                continue;
+            }
+            $ctx = $DB->get_record('context', ['id' => (int) $frec->contextid, 'contextlevel' => CONTEXT_MODULE]);
+            if (!$ctx) {
+                continue;
+            }
+            $cm = $DB->get_record('course_modules', ['id' => (int) $ctx->instanceid]);
+            if (!$cm) {
+                continue;
+            }
+            $res = $DB->get_record('resource', ['id' => (int) $cm->instance], 'id, name, revision');
+            if (!$res) {
+                continue;
+            }
+
+            $tmpfile = $stored->copy_content_to_temp('cdm_fix_');
+            if (!is_string($tmpfile) || !file_exists($tmpfile)) {
+                continue;
+            }
+
+            try {
+                if (!pptx_generator::repair_pptx_file_in_place($tmpfile, (string) $res->name)) {
+                    continue;
+                }
+                $filename = clean_filename((string) $frec->filename);
+                if ($filename === '') {
+                    $filename = 'Presentacion.pptx';
+                }
+                $fs->delete_area_files((int) $frec->contextid, 'mod_resource', 'content');
+                $fs->create_file_from_pathname([
+                    'contextid' => (int) $frec->contextid,
+                    'component' => 'mod_resource',
+                    'filearea' => 'content',
+                    'itemid' => 0,
+                    'filepath' => '/',
+                    'filename' => $filename,
+                    'sortorder' => 1,
+                ], $tmpfile);
+                if (function_exists('file_set_sortorder')) {
+                    file_set_sortorder((int) $frec->contextid, 'mod_resource', 'content', 0, '/', $filename, 1);
+                }
+                $DB->update_record('resource', (object) [
+                    'id' => (int) $res->id,
+                    'revision' => ((int) $res->revision) + 1,
+                    'timemodified' => time(),
+                ]);
+                $repairedcourses[(int) $cm->course] = true;
+            } catch (\Throwable $e) {
+                debugging('local_coursedesignfree: pptx repair failed: ' . $e->getMessage(), DEBUG_DEVELOPER);
+            } finally {
+                @unlink($tmpfile);
+            }
+        }
+
+        foreach (array_keys($repairedcourses) as $cid) {
+            rebuild_course_cache((int) $cid, true);
+        }
     }
 
     /**

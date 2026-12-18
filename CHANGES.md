@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0 (2026-12-18)
+- Fixed PowerPoint (.pptx) OOXML slide deck structure (<p:txStyles>, <p:defaultTextStyle>, theme fmtScheme, presProps, viewProps, tableStyles, <a:endParaRPr>, UTF-8 sanitization) so downloaded files open cleanly in Microsoft 365 PowerPoint without repair prompts.
+- Enforced resource mainfile sortorder and automatic repair of existing .pptx resources on upgrade.
+
 ## 1.1.0 (2026-12-17)
 - Updated Course Design Free (`local_coursedesignfree`) with all Moodle Plugin Submission Guidelines compliance fixes, optional Moodle Core AI & YachAI syllabus course builder, adaptive logo slots (`240px x 120px`), and full `get_string()` localization.
 - Removed external shell-process execution during PDF extraction and switched .pptx temp creation to make_request_directory().

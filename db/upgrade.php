@@ -43,5 +43,9 @@ function xmldb_local_coursedesignfree_upgrade(int $oldversion): bool {
         \local_coursedesignfree\template_manager::convert_fixed_logos_to_editable();
         upgrade_plugin_savepoint(true, 2026121710, 'local', 'coursedesignfree');
     }
+    if ($oldversion < 2026121800) {
+        \local_coursedesignfree\template_manager::repair_existing_pptx_resources();
+        upgrade_plugin_savepoint(true, 2026121800, 'local', 'coursedesignfree');
+    }
     return true;
 }

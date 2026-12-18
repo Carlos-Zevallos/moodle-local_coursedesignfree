@@ -2160,7 +2160,7 @@ class ai_course_builder {
             (string) ($act['sectiontitle'] ?? $act['name']),
             (array) ($act['slides'] ?? [])
         );
-        if ($tmppath === null || !file_exists($tmppath)) {
+        if ($tmppath === null || !file_exists($tmppath) || filesize($tmppath) <= 0) {
             return null;
         }
 
@@ -2169,13 +2169,14 @@ class ai_course_builder {
             $draftitemid = file_get_unused_draft_itemid();
             $usercontext = context_user::instance($USER->id);
             $fs = get_file_storage();
+            $filename = clean_filename((string) ($act['filename'] ?? 'Presentacion.pptx'));
             $fs->create_file_from_pathname([
                 'contextid' => $usercontext->id,
                 'component' => 'user',
                 'filearea' => 'draft',
                 'itemid' => $draftitemid,
                 'filepath' => '/',
-                'filename' => (string) ($act['filename'] ?? 'Presentacion.pptx'),
+                'filename' => $filename !== '' ? $filename : 'Presentacion.pptx',
             ], $tmppath);
 
             $moduleinfo = new stdClass();
